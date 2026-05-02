@@ -140,7 +140,6 @@ class QdrantManager:
                 "z": point.payload.get("z_coord"),
                 "title": point.payload.get("title", "Memory"),
                 "memory_type": point.payload.get("memory_type", "text"),
-                "color": point.payload.get("color", "#FFD700"),
                 "timestamp": point.payload.get("timestamp")
             }
             for point in points

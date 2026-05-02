@@ -39,7 +39,6 @@ async def inject_similar_memories(entry: DiaryEntry):
         "y_coord": position[1],
         "z_coord": position[2],
         "memory_type": "diary_entry",
-        "color": "#FFA500",
         "has_photo": bool(entry.photo_url),
         "has_audio": bool(entry.audio_url)
     }

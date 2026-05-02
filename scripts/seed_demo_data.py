@@ -32,7 +32,6 @@ def seed_demo_data():
                 "y_coord": position[1],
                 "z_coord": position[2],
                 "memory_type": random.choice(["text", "photo", "audio"]),
-                "color": random.choice(["#FFD700", "#87CEEB", "#FF6B6B", "#4ECDC4"]),
                 "emotion": random.choice(["joy", "calm", "nostalgia", "wonder"])
             }
             memories.append((vector, payload))

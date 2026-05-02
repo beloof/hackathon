@@ -11,5 +11,4 @@ class MemoryPayload(BaseModel):
     z_coord: float
     file_path: Optional[str] = None
     memory_type: Optional[str] = "text"
-    color: Optional[str] = "#FFD700"
     emotion: Optional[str] = None
