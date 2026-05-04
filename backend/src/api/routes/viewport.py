@@ -10,8 +10,6 @@ class ViewBounds(BaseModel):
     x_max: float
     y_min: float
     y_max: float
-    z_min: float = -50
-    z_max: float = 50
     zoom_level: int = 3
     limit: Optional[int] = None
 
@@ -30,8 +28,6 @@ async def get_visible_stars(bounds: ViewBounds):
         x_max=bounds.x_max,
         y_min=bounds.y_min,
         y_max=bounds.y_max,
-        z_min=bounds.z_min,
-        z_max=bounds.z_max,
         limit=limit
     )
     for star in stars:
@@ -50,14 +46,11 @@ async def get_nearby_stars(star_id: str, radius: float = 5.0, limit: int = 20):
         raise HTTPException(status_code=404, detail="Star not found")
     x = target_star.get("x_coord")
     y = target_star.get("y_coord")
-    z = target_star.get("z_coord")
     nearby = qdrant_manager.get_memories_in_bbox(
         x_min=x - radius,
         x_max=x + radius,
         y_min=y - radius,
         y_max=y + radius,
-        z_min=z - radius,
-        z_max=z + radius,
         limit=limit
     )
     return {"nearby_stars": nearby}

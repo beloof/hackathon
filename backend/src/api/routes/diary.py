@@ -30,14 +30,13 @@ async def inject_similar_memories(entry: DiaryEntry):
         limit=5,
         score_threshold=0.6
     )
-    position = SpatialIndex.random_position_in_cube(radius=15)
+    position = SpatialIndex.random_position_in_square(radius=15)
     new_memory_payload = {
         "title": entry.text[:50] + "..." if len(entry.text) > 50 else entry.text,
         "full_text": entry.text,
         "timestamp": int(time.time()),
         "x_coord": position[0],
         "y_coord": position[1],
-        "z_coord": position[2],
         "memory_type": "diary_entry",
         "has_photo": bool(entry.photo_url),
         "has_audio": bool(entry.audio_url)

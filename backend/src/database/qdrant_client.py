@@ -24,7 +24,10 @@ class QdrantManager:
         self._init_collections()
 
     def _init_collections(self):
-        if not self.client.collection_exists(settings.qdrant_collection_memories):
+        collections = self.client.get_collections().collections
+        existing = [c.name for c in collections]
+
+        if settings.qdrant_collection_memories not in existing:
             self.client.create_collection(
                 collection_name=settings.qdrant_collection_memories,
                 vectors_config=VectorParams(
@@ -50,16 +53,11 @@ class QdrantManager:
             )
             self.client.create_payload_index(
                 collection_name=settings.qdrant_collection_memories,
-                field_name="z_coord",
-                field_schema=PayloadSchemaType.FLOAT
-            )
-            self.client.create_payload_index(
-                collection_name=settings.qdrant_collection_memories,
                 field_name="timestamp",
                 field_schema=PayloadSchemaType.INTEGER
             )
 
-        if not self.client.collection_exists(settings.qdrant_collection_clusters):
+        if settings.qdrant_collection_clusters not in existing:
             self.client.create_collection(
                 collection_name=settings.qdrant_collection_clusters,
                 vectors_config=VectorParams(
@@ -72,7 +70,7 @@ class QdrantManager:
         self,
         vector: List[float],
         payload: Dict[str, Any],
-        point_id: str
+        point_id: Optional[str] = None
     ) -> str:
         if not point_id:
             point_id = str(uuid.uuid4())
@@ -103,8 +101,6 @@ class QdrantManager:
         x_max: float,
         y_min: float,
         y_max: float,
-        z_min: float = -50,
-        z_max: float = 50,
         limit: int = 500,
         offset: int = 0
     ) -> List[Dict]:
@@ -118,10 +114,6 @@ class QdrantManager:
                     key="y_coord",
                     range=Range(gte=y_min, lte=y_max)
                 ),
-                FieldCondition(
-                    key="z_coord",
-                    range=Range(gte=z_min, lte=z_max)
-                )
             ]
         )
         points = self.client.scroll(
@@ -137,7 +129,6 @@ class QdrantManager:
                 "id": point.id,
                 "x": point.payload.get("x_coord"),
                 "y": point.payload.get("y_coord"),
-                "z": point.payload.get("z_coord"),
                 "title": point.payload.get("title", "Memory"),
                 "memory_type": point.payload.get("memory_type", "text"),
                 "timestamp": point.payload.get("timestamp")
