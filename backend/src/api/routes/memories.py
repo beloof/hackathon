@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException
-from src.database.qdrant_client import qdrant_manager
+from src.database.qdrant_manager import qdrant_manager
 
 router = APIRouter()
 

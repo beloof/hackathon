@@ -5,13 +5,15 @@ from qdrant_client.http.models import (
     PointStruct,
     Filter,
     FieldCondition,
+    MatchValue,
     Range,
-    PayloadSchemaType
+    PayloadSchemaType,
 )
 from qdrant_client.http.models.models import HnswConfigDiff
 from src.config import settings
 from typing import List, Dict, Any, Optional
 import uuid
+
 
 class QdrantManager:
     def __init__(self):
@@ -41,36 +43,34 @@ class QdrantManager:
                     full_scan_threshold=10000
                 )
             )
-            self.client.create_payload_index(
-                collection_name=settings.qdrant_collection_memories,
-                field_name="x_coord",
-                field_schema=PayloadSchemaType.FLOAT
-            )
-            self.client.create_payload_index(
-                collection_name=settings.qdrant_collection_memories,
-                field_name="y_coord",
-                field_schema=PayloadSchemaType.FLOAT
-            )
-            self.client.create_payload_index(
-                collection_name=settings.qdrant_collection_memories,
-                field_name="timestamp",
-                field_schema=PayloadSchemaType.INTEGER
-            )
+            for field, schema in [
+                ("x_coord", PayloadSchemaType.FLOAT),
+                ("y_coord", PayloadSchemaType.FLOAT),
+                ("timestamp", PayloadSchemaType.INTEGER),
+                ("cluster_id", PayloadSchemaType.INTEGER),
+            ]:
+                self.client.create_payload_index(
+                    collection_name=settings.qdrant_collection_memories,
+                    field_name=field,
+                    field_schema=schema,
+                )
 
         if settings.qdrant_collection_clusters not in existing:
             self.client.create_collection(
                 collection_name=settings.qdrant_collection_clusters,
-                vectors_config=VectorParams(
-                    size=384,
-                    distance=Distance.COSINE
-                )
+                vectors_config=VectorParams(size=384, distance=Distance.COSINE)
             )
+
+    def clear_collection(self):
+        """Drop and recreate the memories collection."""
+        self.client.delete_collection(settings.qdrant_collection_memories)
+        self._init_collections()
 
     def insert_memory(
         self,
         vector: List[float],
         payload: Dict[str, Any],
-        point_id: Optional[str] = None
+        point_id: Optional[str] = None,
     ) -> str:
         if not point_id:
             point_id = str(uuid.uuid4())
@@ -83,17 +83,48 @@ class QdrantManager:
     def insert_memories_batch(
         self,
         vectors: List[List[float]],
-        payloads: List[Dict[str, Any]]
+        payloads: List[Dict[str, Any]],
+        point_ids: Optional[List[str]] = None,
     ) -> List[str]:
+        if point_ids is None:
+            point_ids = [str(uuid.uuid4()) for _ in vectors]
         points = [
-            PointStruct(id=str(uuid.uuid4()), vector=vec, payload=payload)
-            for vec, payload in zip(vectors, payloads)
+            PointStruct(id=pid, vector=vec, payload=payload)
+            for pid, vec, payload in zip(point_ids, vectors, payloads)
         ]
         self.client.upsert(
             collection_name=settings.qdrant_collection_memories,
             points=points
         )
-        return [str(point.id) for point in points]
+        return point_ids
+
+    def update_payload(self, point_id: str, payload: Dict[str, Any]):
+        self.client.set_payload(
+            collection_name=settings.qdrant_collection_memories,
+            payload=payload,
+            points=[point_id],
+        )
+
+    def search_in_cluster(
+        self,
+        vector: List[float],
+        cluster_id: int,
+        limit: int = 4,
+        score_threshold: float = 0.60,
+    ) -> List[Dict]:
+        """Filtered vector search within a single DBSCAN cluster."""
+        results = self.client.search(
+            collection_name=settings.qdrant_collection_memories,
+            query_vector=vector,
+            query_filter=Filter(
+                must=[FieldCondition(key="cluster_id", match=MatchValue(value=cluster_id))]
+            ),
+            limit=limit,
+            score_threshold=score_threshold,
+            with_payload=False,
+            with_vectors=False,
+        )
+        return [{"id": str(r.id), "score": r.score} for r in results]
 
     def get_memories_in_bbox(
         self,
@@ -102,36 +133,30 @@ class QdrantManager:
         y_min: float,
         y_max: float,
         limit: int = 500,
-        offset: int = 0
     ) -> List[Dict]:
-        filter_conditions = Filter(
-            must=[
-                FieldCondition(
-                    key="x_coord",
-                    range=Range(gte=x_min, lte=x_max)
-                ),
-                FieldCondition(
-                    key="y_coord",
-                    range=Range(gte=y_min, lte=y_max)
-                ),
-            ]
-        )
         points = self.client.scroll(
             collection_name=settings.qdrant_collection_memories,
-            scroll_filter=filter_conditions,
+            scroll_filter=Filter(
+                must=[
+                    FieldCondition(key="x_coord", range=Range(gte=x_min, lte=x_max)),
+                    FieldCondition(key="y_coord", range=Range(gte=y_min, lte=y_max)),
+                ]
+            ),
             limit=limit,
-            offset=offset,
             with_payload=True,
-            with_vectors=False
+            with_vectors=False,
         )[0]
         return [
             {
-                "id": point.id,
+                "id": str(point.id),
                 "x": point.payload.get("x_coord"),
                 "y": point.payload.get("y_coord"),
                 "title": point.payload.get("title", "Memory"),
                 "memory_type": point.payload.get("memory_type", "text"),
-                "timestamp": point.payload.get("timestamp")
+                "timestamp": point.payload.get("timestamp"),
+                "intensity": point.payload.get("intensity", 0.5),
+                "connections": point.payload.get("connections", []),
+                "cluster_id": point.payload.get("cluster_id", -1),
             }
             for point in points
         ]
@@ -140,7 +165,7 @@ class QdrantManager:
         self,
         vector: List[float],
         limit: int = 10,
-        score_threshold: float = 0.7
+        score_threshold: float = 0.7,
     ) -> List[Dict]:
         results = self.client.search(
             collection_name=settings.qdrant_collection_memories,
@@ -148,31 +173,21 @@ class QdrantManager:
             limit=limit,
             score_threshold=score_threshold,
             with_payload=True,
-            with_vectors=False
+            with_vectors=False,
         )
-        return [
-            {
-                "id": result.id,
-                "score": result.score,
-                **result.payload
-            }
-            for result in results
-        ]
+        return [{"id": str(r.id), "score": r.score, **r.payload} for r in results]
 
     def get_memory_by_id(self, memory_id: str) -> Optional[Dict]:
         points = self.client.retrieve(
             collection_name=settings.qdrant_collection_memories,
             ids=[memory_id],
             with_payload=True,
-            with_vectors=True
+            with_vectors=True,
         )
         if not points:
             return None
         point = points[0]
-        return {
-            "id": point.id,
-            "vector": point.vector,
-            **point.payload
-        }
+        return {"id": str(point.id), "vector": point.vector, **point.payload}
+
 
 qdrant_manager = QdrantManager()

@@ -17,6 +17,9 @@ librosa==0.10.1
 Pillow==10.1.0
 #openai-whisper==20231117
 
+# Dimensionality reduction
+umap-learn==0.5.6
+
 # Utilities
 python-multipart==0.0.6
 numpy==1.24.3

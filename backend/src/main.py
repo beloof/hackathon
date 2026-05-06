@@ -38,7 +38,7 @@ async def root():
 @app.get("/health")
 async def health():
     try:
-        from src.database.qdrant_client import qdrant_manager
+        from src.database.qdrant_manager import qdrant_manager
         qdrant_manager.client.get_collections()
         return {"status": "healthy", "qdrant": "connected"}
     except Exception as e:

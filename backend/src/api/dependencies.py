@@ -1,4 +1,4 @@
-from src.database.qdrant_client import qdrant_manager
+from src.database.qdrant_manager import qdrant_manager
 from src.services.embedding_service import embedding_service
 
 

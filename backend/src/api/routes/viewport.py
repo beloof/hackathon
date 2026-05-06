@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from typing import Optional
-from src.database.qdrant_client import qdrant_manager
+from src.database.qdrant_manager import qdrant_manager
 
 router = APIRouter()
 
@@ -30,8 +30,6 @@ async def get_visible_stars(bounds: ViewBounds):
         y_max=bounds.y_max,
         limit=limit
     )
-    for star in stars:
-        star["intensity"] = 0.5 + (hash(star["id"]) % 100) / 200
     return {
         "stars": stars,
         "bounds": bounds.dict(),
