@@ -1,6 +1,8 @@
+import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 import logging
 
 from src.api.routes import memories, viewport, diary
@@ -22,6 +24,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+_memories_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "memories")
+app.mount("/files", StaticFiles(directory=_memories_dir), name="files")
 
 app.include_router(memories.router, prefix="/api/memories", tags=["memories"])
 app.include_router(viewport.router, prefix="/api/viewport", tags=["viewport"])

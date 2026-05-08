@@ -5,12 +5,22 @@
 }
 
 body {
-  background: #0a0a0f;
+  background: #010610;
   color: #e0e0e0;
   font-family: system-ui, sans-serif;
   overflow: hidden;
   width: 100vw;
   height: 100vh;
+}
+
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background: url('../assets/background_.png') center/cover no-repeat;
+  filter: blur(7px) brightness(0.38);
+  transform: scale(1);
+  z-index: -1;
 }
 
 #root {

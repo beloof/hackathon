@@ -9,32 +9,90 @@ interface Star {
   timestamp: number
   intensity: number
   connections: string[]
+  cluster_id: number
 }
 
-const ZOOM = 8         // pixels per world unit
-const BUFFER = 1.5     // fetch 1.5× the visible area on each side
+interface MemoryDetail {
+  full_text?: string
+  file_url?: string | null
+}
+
+const DEFAULT_ZOOM = 10
+const BUFFER = 1.5
 const DEBOUNCE_MS = 200
+const HOVER_DELAY_MS = 400
+const HOVER_RADIUS_PX = 15
+const PANEL_W = 300
 
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [stars, setStars] = useState<Star[]>([])
   const [camera, setCamera] = useState({ x: 0, y: 0 })
+  const [zoom, setZoom] = useState(DEFAULT_ZOOM)
   const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight })
   const [isDragging, setIsDragging] = useState(false)
+  const [hoveredStar, setHoveredStar] = useState<Star | null>(null)
+  const [hoverDetail, setHoverDetail] = useState<MemoryDetail | null>(null)
+  const [hoverPos, setHoverPos] = useState({ x: 0, y: 0 })
   const drag = useRef<{ sx: number; sy: number; cx: number; cy: number } | null>(null)
   const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const audioRef = useRef<HTMLAudioElement | null>(null)
+  const zoomRef = useRef(DEFAULT_ZOOM)
+  const cameraRef = useRef({ x: 0, y: 0 })
 
-  // keep canvas filling the window
+  zoomRef.current = zoom
+  cameraRef.current = camera
+
+  // auto-play audio when an audio memory is shown, stop when it closes
+  useEffect(() => {
+    if (hoveredStar?.memory_type === "audio" && hoverDetail?.file_url) {
+      audioRef.current = new Audio(hoverDetail.file_url)
+      audioRef.current.play().catch(() => {})
+    }
+    return () => {
+      if (audioRef.current) {
+        audioRef.current.pause()
+        audioRef.current = null
+      }
+    }
+  }, [hoveredStar, hoverDetail])
+
   useEffect(() => {
     const onResize = () => setSize({ w: window.innerWidth, h: window.innerHeight })
     window.addEventListener("resize", onResize)
     return () => window.removeEventListener("resize", onResize)
   }, [])
 
-  // fetch stars for the current camera position, with buffer zone
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const factor = e.deltaY < 0 ? 1.1 : 0.9
+      const prevZoom = zoomRef.current
+      const newZoom = Math.max(2, Math.min(50, prevZoom * factor))
+      const cam = cameraRef.current
+      const rect = canvas.getBoundingClientRect()
+      const mouseX = e.clientX - rect.left
+      const mouseY = e.clientY - rect.top
+      const worldX = (mouseX - canvas.width / 2) / prevZoom + cam.x
+      const worldY = (mouseY - canvas.height / 2) / prevZoom + cam.y
+      zoomRef.current = newZoom
+      setZoom(newZoom)
+      setCamera({
+        x: worldX - (mouseX - canvas.width / 2) / newZoom,
+        y: worldY - (mouseY - canvas.height / 2) / newZoom,
+      })
+    }
+    canvas.addEventListener("wheel", onWheel, { passive: false })
+    return () => canvas.removeEventListener("wheel", onWheel)
+  }, [])
+
   const fetchStars = useCallback(async (cam: { x: number; y: number }) => {
-    const hw = (size.w / 2 / ZOOM) * BUFFER
-    const hh = (size.h / 2 / ZOOM) * BUFFER
+    const z = zoomRef.current
+    const hw = (size.w / 2 / z) * BUFFER
+    const hh = (size.h / 2 / z) * BUFFER
     try {
       const res = await fetch("/api/viewport/visible-stars", {
         method: "POST",
@@ -47,22 +105,18 @@ export default function App() {
         }),
       })
       const data = await res.json()
-      const stars = data.stars ?? []
-      console.log(`Loaded ${stars.length} stars, ${stars.filter((s: Star) => s.connections?.length).length} with connections`)
-      setStars(stars)
+      setStars(data.stars ?? [])
     } catch (err) {
       console.error("Failed to fetch stars:", err)
     }
   }, [size])
 
-  // debounce the fetch so we don't spam the API while dragging
   useEffect(() => {
     if (debounceTimer.current) clearTimeout(debounceTimer.current)
     debounceTimer.current = setTimeout(() => fetchStars(camera), DEBOUNCE_MS)
     return () => { if (debounceTimer.current) clearTimeout(debounceTimer.current) }
-  }, [camera, fetchStars])
+  }, [camera, zoom, fetchStars])
 
-  // draw whenever stars or camera changes
   useEffect(() => {
     const canvas = canvasRef.current
     const ctx = canvas?.getContext("2d")
@@ -70,23 +124,21 @@ export default function App() {
 
     ctx.clearRect(0, 0, canvas.width, canvas.height)
 
-    // build a lookup so we can find the screen position of connected stars
     const starMap = new Map(stars.map(s => [s.id, s]))
     const drawnEdges = new Set<string>()
 
-    // draw constellation lines first (behind stars)
     for (const star of stars) {
       for (const connId of (star.connections ?? []).filter(Boolean)) {
         const edgeKey = [star.id, connId].sort().join("|")
         if (drawnEdges.has(edgeKey)) continue
         const other = starMap.get(connId)
-        if (!other) continue  // connected star is outside the loaded viewport
+        if (!other) continue
         drawnEdges.add(edgeKey)
 
-        const sx1 = (star.x - camera.x) * ZOOM + canvas.width / 2
-        const sy1 = (star.y - camera.y) * ZOOM + canvas.height / 2
-        const sx2 = (other.x - camera.x) * ZOOM + canvas.width / 2
-        const sy2 = (other.y - camera.y) * ZOOM + canvas.height / 2
+        const sx1 = (star.x - camera.x) * zoom + canvas.width / 2
+        const sy1 = (star.y - camera.y) * zoom + canvas.height / 2
+        const sx2 = (other.x - camera.x) * zoom + canvas.width / 2
+        const sy2 = (other.y - camera.y) * zoom + canvas.height / 2
 
         const strength = (star.intensity + other.intensity) / 2
         ctx.beginPath()
@@ -99,41 +151,87 @@ export default function App() {
     }
 
     for (const star of stars) {
-      // world → screen
-      const sx = (star.x - camera.x) * ZOOM + canvas.width / 2
-      const sy = (star.y - camera.y) * ZOOM + canvas.height / 2
+      const sx = (star.x - camera.x) * zoom + canvas.width / 2
+      const sy = (star.y - camera.y) * zoom + canvas.height / 2
 
-      const r = Math.max(1.5, star.intensity * 3)
-      const alpha = 0.4 + star.intensity * 0.6
+      const isHovered = hoveredStar?.id === star.id
+      const dimFactor = star.cluster_id === -1 ? 0.45 : 1.0
+      const r = Math.max(1.5, star.intensity * 3) * (isHovered ? 1.6 : 1)
+      const alpha = (0.4 + star.intensity * 0.6) * dimFactor
 
-      // soft glow halo
-      const glow = ctx.createRadialGradient(sx, sy, 0, sx, sy, r * 5)
-      glow.addColorStop(0, `rgba(180, 210, 255, ${alpha * 0.25})`)
+      const glowR = r * (isHovered ? 7 : 5)
+      const glow = ctx.createRadialGradient(sx, sy, 0, sx, sy, glowR)
+      glow.addColorStop(0, `rgba(180, 210, 255, ${alpha * (isHovered ? 0.5 : 0.25)})`)
       glow.addColorStop(1, "rgba(0, 0, 0, 0)")
       ctx.beginPath()
-      ctx.arc(sx, sy, r * 5, 0, Math.PI * 2)
+      ctx.arc(sx, sy, glowR, 0, Math.PI * 2)
       ctx.fillStyle = glow
       ctx.fill()
 
-      // star core
       ctx.beginPath()
       ctx.arc(sx, sy, r, 0, Math.PI * 2)
       ctx.fillStyle = `rgba(220, 235, 255, ${alpha})`
       ctx.fill()
     }
-  }, [stars, camera, size])
+  }, [stars, camera, zoom, size, hoveredStar])
+
+  const clearHover = () => {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current)
+    setHoveredStar(null)
+    setHoverDetail(null)
+  }
 
   const onMouseDown = (e: React.MouseEvent) => {
+    clearHover()
     drag.current = { sx: e.clientX, sy: e.clientY, cx: camera.x, cy: camera.y }
     setIsDragging(true)
   }
 
   const onMouseMove = (e: React.MouseEvent) => {
-    if (!drag.current) return
-    setCamera({
-      x: drag.current.cx - (e.clientX - drag.current.sx) / ZOOM,
-      y: drag.current.cy - (e.clientY - drag.current.sy) / ZOOM,
-    })
+    if (drag.current) {
+      setCamera({
+        x: drag.current.cx - (e.clientX - drag.current.sx) / zoom,
+        y: drag.current.cy - (e.clientY - drag.current.sy) / zoom,
+      })
+      return
+    }
+
+    // any movement cancels the current hover
+    if (hoverTimer.current) clearTimeout(hoverTimer.current)
+    if (hoveredStar) {
+      setHoveredStar(null)
+      setHoverDetail(null)
+    }
+
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const rect = canvas.getBoundingClientRect()
+    const mx = e.clientX - rect.left
+    const my = e.clientY - rect.top
+
+    let nearest: Star | null = null
+    let nearestDist = Infinity
+    for (const star of stars) {
+      const sx = (star.x - camera.x) * zoom + canvas.width / 2
+      const sy = (star.y - camera.y) * zoom + canvas.height / 2
+      const d = Math.hypot(mx - sx, my - sy)
+      if (d < nearestDist) { nearestDist = d; nearest = star }
+    }
+
+    if (nearest && nearestDist < HOVER_RADIUS_PX) {
+      const captured = nearest
+      const cx = e.clientX
+      const cy = e.clientY
+      hoverTimer.current = setTimeout(async () => {
+        setHoveredStar(captured)
+        setHoverPos({ x: cx, y: cy })
+        try {
+          const res = await fetch(`/api/memories/${captured.id}`)
+          const data = await res.json()
+          setHoverDetail({ full_text: data.full_text, file_url: data.file_url })
+        } catch {}
+      }, HOVER_DELAY_MS)
+    }
   }
 
   const onMouseUp = () => {
@@ -141,16 +239,111 @@ export default function App() {
     setIsDragging(false)
   }
 
+  const renderContent = (star: Star, detail: MemoryDetail) => {
+    switch (star.memory_type) {
+      case "photo":
+        return (
+          <img
+            src={detail.file_url ?? ""}
+            alt={star.title}
+            style={{
+              width: "100%",
+              borderRadius: 3,
+              boxShadow: "0 0 0 1px rgba(140,200,255,0.5), 0 0 20px rgba(80,160,255,0.35)",
+            }}
+          />
+        )
+      case "audio":
+        return (
+          <div style={{ textAlign: "center", padding: "14px 0", color: "rgba(160,210,255,0.8)" }}>
+            <div style={{ fontSize: 30, marginBottom: 6 }}>♪</div>
+            <div style={{ fontSize: 10, letterSpacing: "0.14em", opacity: 0.55 }}>PLAYING</div>
+          </div>
+        )
+      case "video":
+        return (
+          <video
+            src={detail.file_url ?? ""}
+            autoPlay
+            muted
+            style={{
+              width: "100%",
+              borderRadius: 3,
+              boxShadow: "0 0 0 1px rgba(140,200,255,0.5)",
+            }}
+          />
+        )
+      default: {
+        const text = detail.full_text ?? ""
+        return (
+          <p style={{
+            fontFamily: "Georgia, serif",
+            fontSize: 13,
+            lineHeight: 1.75,
+            color: "#cec8bd",
+            margin: 0,
+            whiteSpace: "pre-wrap",
+          }}>
+            {text.length > 420 ? text.slice(0, 420) + "…" : text}
+          </p>
+        )
+      }
+    }
+  }
+
+  const panelLeft = Math.min(hoverPos.x + 20, size.w - PANEL_W - 12)
+  const panelTop = Math.max(12, Math.min(hoverPos.y - 60, size.h - 320))
+
   return (
-    <canvas
-      ref={canvasRef}
-      width={size.w}
-      height={size.h}
-      style={{ display: "block", cursor: isDragging ? "grabbing" : "grab" }}
-      onMouseDown={onMouseDown}
-      onMouseMove={onMouseMove}
-      onMouseUp={onMouseUp}
-      onMouseLeave={onMouseUp}
-    />
+    <>
+      <canvas
+        ref={canvasRef}
+        width={size.w}
+        height={size.h}
+        style={{ display: "block", cursor: isDragging ? "grabbing" : "grab" }}
+        onMouseDown={onMouseDown}
+        onMouseMove={onMouseMove}
+        onMouseUp={onMouseUp}
+        onMouseLeave={() => { clearHover(); onMouseUp() }}
+      />
+      {hoveredStar && (
+        <div style={{
+          position: "fixed",
+          left: panelLeft,
+          top: panelTop,
+          width: PANEL_W,
+          background: "rgba(4, 10, 24, 0.60)",
+          border: "1px solid rgba(100, 160, 255, 0.2)",
+          borderRadius: 6,
+          boxShadow: "0 0 40px rgba(40, 100, 255, 0.1), 0 8px 32px rgba(0,0,0,0.7)",
+          padding: "14px 16px",
+          pointerEvents: "none",
+          zIndex: 100,
+        }}>
+          <div style={{
+            fontSize: 9,
+            letterSpacing: "0.18em",
+            textTransform: "uppercase",
+            color: "rgba(120, 170, 255, 0.6)",
+            marginBottom: 5,
+          }}>
+            {hoveredStar.memory_type}
+          </div>
+          <div style={{
+            fontSize: 13,
+            fontWeight: 600,
+            color: "#c8d8ff",
+            marginBottom: 11,
+            letterSpacing: "0.03em",
+          }}>
+            {hoveredStar.title.replace(/\.[^.]+$/, "").replace(/[-_]/g, " ")}
+          </div>
+          {hoverDetail
+            ? renderContent(hoveredStar, hoverDetail)
+            : <div style={{ fontSize: 11, opacity: 0.35, color: "#aac" }}>loading…</div>
+          }
+        </div>
+      )}
+    </>
   )
 }

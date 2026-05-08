@@ -11,9 +11,9 @@ from src.database.qdrant_manager import qdrant_manager
 from src.services.embedding_service import embedding_service
 
 # --- tuning knobs ---
-DBSCAN_EPS = 18         # max 2D distance (world units) to be in the same cluster
-DBSCAN_MIN_SAMPLES = 2   # minimum stars to form a cluster (rest are strays)
-SIM_THRESHOLD = 0.1    # minimum Qdrant cosine similarity to draw a constellation edge
+DBSCAN_EPS = 2.5        # max 2D distance (world units) to be in the same cluster
+DBSCAN_MIN_SAMPLES = 4   # minimum stars per constellation (smaller clusters become strays)
+SIM_THRESHOLD = 0.15      # minimum cosine similarity to draw a constellation edge
 MAX_CONNECTIONS = 3      # max edges per star
 
 
@@ -116,7 +116,12 @@ def seed_from_folder(folder_path):
             "timestamp": int(stat.st_ctime),
             "x_coord": float(coords[i][0]),
             "y_coord": float(coords[i][1]),
-            "memory_type": random.choice(["text", "photo", "audio"]),
+            "memory_type": {
+                ".txt": "text", ".md": "text",
+                ".jpg": "photo", ".jpeg": "photo", ".png": "photo", ".webp": "photo",
+                ".mp3": "audio", ".wav": "audio", ".ogg": "audio", ".m4a": "audio",
+                ".mp4": "video", ".webm": "video", ".mov": "video",
+            }.get(os.path.splitext(fp)[1].lower(), "text"),
             "emotion": random.choice(["joy", "calm", "nostalgia", "wonder"]),
             "cluster_id": int(labels[i]),
             "connections": [],
@@ -129,33 +134,60 @@ def seed_from_folder(folder_path):
         point_ids=point_ids,
     )
 
-    # 6. compute constellation edges via Qdrant filtered similarity search
-    # (points must be in Qdrant first so the search can find them)
-    print("Computing constellation edges with Qdrant filtered search...")
-    total_edges = 0
-    for i, (pid, label) in enumerate(zip(point_ids, labels)):
-        if label == -1:
-            # stray star — no connections, dim intensity
-            qdrant_manager.update_payload(pid, {"intensity": compute_intensity(0)})
+    # 6. MST per cluster → constellation edges
+    # Build a minimum spanning tree for each cluster (weight = 1 - cosine_similarity),
+    # then commit edges strongest-first while respecting the degree cap.
+    # MST structure produces natural chains and branches instead of similarity cliques.
+    print("Computing constellation edges (MST per cluster)...")
+    from sklearn.metrics.pairwise import cosine_similarity as cos_sim
+    from scipy.sparse.csgraph import minimum_spanning_tree
+    from scipy.sparse import csr_matrix
+
+    cluster_indices = {}
+    for i, label in enumerate(labels):
+        if label != -1:
+            cluster_indices.setdefault(int(label), []).append(i)
+
+    vecs = np.array(vectors)
+    candidate_edges = []  # (weight, i, j) — lower weight = stronger similarity
+
+    for idxs in cluster_indices.values():
+        if len(idxs) < 2:
             continue
+        sims = cos_sim(vecs[idxs])
+        dist = np.clip(1.0 - sims, 0, None)
+        mst = minimum_spanning_tree(csr_matrix(dist)).toarray()
+        for a in range(len(idxs)):
+            for b in range(a + 1, len(idxs)):
+                w = mst[a][b] if mst[a][b] > 0 else mst[b][a]
+                if w > 0:
+                    candidate_edges.append((w, idxs[a], idxs[b]))
 
-        # search for similar stars within the same DBSCAN cluster
-        results = qdrant_manager.search_in_cluster(
-            vector=vectors[i],
-            cluster_id=int(label),
-            limit=MAX_CONNECTIONS + 1,   # +1 because self is included
-            score_threshold=SIM_THRESHOLD,
-        )
-        # exclude self
-        connections = [r["id"] for r in results if r["id"] != pid][:MAX_CONNECTIONS]
-        total_edges += len(connections)
+    candidate_edges.sort()  # ascending weight = strongest similarity first
+    print(f"  {len(candidate_edges)} MST edges")
 
+    degree = {pid: 0 for pid in point_ids}
+    adjacency = {pid: [] for pid in point_ids}
+
+    for w, i, j in candidate_edges:
+        pid, cid = point_ids[i], point_ids[j]
+        if degree[pid] >= MAX_CONNECTIONS or degree[cid] >= MAX_CONNECTIONS:
+            continue
+        adjacency[pid].append(cid)
+        adjacency[cid].append(pid)
+        degree[pid] += 1
+        degree[cid] += 1
+
+    n_edges = sum(len(v) for v in adjacency.values()) // 2
+    print(f"  {n_edges} undirected edges committed")
+
+    for pid in point_ids:
+        conn = adjacency[pid]
         qdrant_manager.update_payload(pid, {
-            "connections": connections,
-            "intensity": compute_intensity(len(connections)),
+            "connections": conn,
+            "intensity": compute_intensity(len(conn)),
         })
 
-    print(f"  {total_edges} directed edges (≈{total_edges // 2} visible lines)")
     print(f"Inserted {n} memories.")
 
 

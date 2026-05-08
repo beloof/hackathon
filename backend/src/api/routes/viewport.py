@@ -1,6 +1,5 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from typing import Optional
 from src.database.qdrant_manager import qdrant_manager
 
 router = APIRouter()
@@ -10,31 +9,19 @@ class ViewBounds(BaseModel):
     x_max: float
     y_min: float
     y_max: float
-    zoom_level: int = 3
-    limit: Optional[int] = None
 
 @router.post("/visible-stars")
 async def get_visible_stars(bounds: ViewBounds):
-    if bounds.zoom_level <= 2:
-        limit = 150
-    elif bounds.zoom_level <= 4:
-        limit = 500
-    else:
-        limit = 2000
-    if bounds.limit:
-        limit = min(bounds.limit, limit)
     stars = qdrant_manager.get_memories_in_bbox(
         x_min=bounds.x_min,
         x_max=bounds.x_max,
         y_min=bounds.y_min,
         y_max=bounds.y_max,
-        limit=limit
+        limit=10000,
     )
     return {
         "stars": stars,
-        "bounds": bounds.dict(),
         "count": len(stars),
-        "zoom_level": bounds.zoom_level
     }
 
 @router.post("/nearby-stars")
