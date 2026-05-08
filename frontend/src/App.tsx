@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from "react"
+import skyBg from '../assets/image with silhouette.png'
 
 interface Star {
   id: string
@@ -18,6 +19,8 @@ interface MemoryDetail {
 }
 
 const DEFAULT_ZOOM = 10
+const MIN_TELESCOPE_ZOOM = 13
+const TELESCOPE_ENTER_ZOOM = 30
 const BUFFER = 1.5
 const DEBOUNCE_MS = 200
 const HOVER_DELAY_MS = 400
@@ -31,6 +34,7 @@ export default function App() {
   const [zoom, setZoom] = useState(DEFAULT_ZOOM)
   const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight })
   const [isDragging, setIsDragging] = useState(false)
+  const [mode, setMode] = useState<'overview' | 'telescope'>('overview')
   const [hoveredStar, setHoveredStar] = useState<Star | null>(null)
   const [hoverDetail, setHoverDetail] = useState<MemoryDetail | null>(null)
   const [hoverPos, setHoverPos] = useState({ x: 0, y: 0 })
@@ -40,9 +44,11 @@ export default function App() {
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const zoomRef = useRef(DEFAULT_ZOOM)
   const cameraRef = useRef({ x: 0, y: 0 })
+  const modeRef = useRef<'overview' | 'telescope'>('overview')
 
   zoomRef.current = zoom
   cameraRef.current = camera
+  modeRef.current = mode
 
   // auto-play audio when an audio memory is shown, stop when it closes
   useEffect(() => {
@@ -68,10 +74,11 @@ export default function App() {
     const canvas = canvasRef.current
     if (!canvas) return
     const onWheel = (e: WheelEvent) => {
+      if (modeRef.current !== 'telescope') return
       e.preventDefault()
       const factor = e.deltaY < 0 ? 1.1 : 0.9
       const prevZoom = zoomRef.current
-      const newZoom = Math.max(2, Math.min(50, prevZoom * factor))
+      const newZoom = Math.max(MIN_TELESCOPE_ZOOM, Math.min(50, prevZoom * factor))
       const cam = cameraRef.current
       const rect = canvas.getBoundingClientRect()
       const mouseX = e.clientX - rect.left
@@ -144,7 +151,7 @@ export default function App() {
         ctx.beginPath()
         ctx.moveTo(sx1, sy1)
         ctx.lineTo(sx2, sy2)
-        ctx.strokeStyle = `rgba(160, 195, 255, ${strength * 0.6})`
+        ctx.strokeStyle = `rgba(160, 195, 255, ${strength * (mode === 'telescope' ? 0.6 : 0.15)})`
         ctx.lineWidth = 1.2
         ctx.stroke()
       }
@@ -156,8 +163,8 @@ export default function App() {
 
       const isHovered = hoveredStar?.id === star.id
       const dimFactor = star.cluster_id === -1 ? 0.45 : 1.0
-      const r = Math.max(1.5, star.intensity * 3) * (isHovered ? 1.6 : 1)
-      const alpha = (0.4 + star.intensity * 0.6) * dimFactor
+      const r = Math.max(1.5, star.intensity * (mode === 'telescope' ? 3 : 2)) * (isHovered ? 1.6 : 1)
+      const alpha = (0.4 + star.intensity * 0.6) * dimFactor * (mode === 'telescope' ? 1.0 : 0.45)
 
       const glowR = r * (isHovered ? 7 : 5)
       const glow = ctx.createRadialGradient(sx, sy, 0, sx, sy, glowR)
@@ -173,7 +180,27 @@ export default function App() {
       ctx.fillStyle = `rgba(220, 235, 255, ${alpha})`
       ctx.fill()
     }
-  }, [stars, camera, zoom, size, hoveredStar])
+
+    if (mode === 'telescope') {
+      const cx = canvas.width / 2
+      const cy = canvas.height / 2
+      const r = Math.min(canvas.width, canvas.height) * 0.42
+      ctx.save()
+      ctx.fillStyle = 'rgba(2, 4, 12, 0.97)'
+      ctx.beginPath()
+      ctx.rect(0, 0, canvas.width, canvas.height)
+      ctx.arc(cx, cy, r, 0, Math.PI * 2, true)
+      ctx.fill()
+      const fade = ctx.createRadialGradient(cx, cy, r * 0.72, cx, cy, r)
+      fade.addColorStop(0, 'rgba(0,0,0,0)')
+      fade.addColorStop(1, 'rgba(2,4,12,0.88)')
+      ctx.fillStyle = fade
+      ctx.beginPath()
+      ctx.arc(cx, cy, r, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.restore()
+    }
+  }, [stars, camera, zoom, size, hoveredStar, mode])
 
   const clearHover = () => {
     if (hoverTimer.current) clearTimeout(hoverTimer.current)
@@ -181,13 +208,27 @@ export default function App() {
     setHoverDetail(null)
   }
 
+  const onContextMenu = (e: React.MouseEvent) => {
+    e.preventDefault()
+    if (mode === 'overview') {
+      setMode('telescope')
+      setZoom(TELESCOPE_ENTER_ZOOM)
+    } else {
+      setMode('overview')
+      setZoom(DEFAULT_ZOOM)
+      setCamera({ x: 0, y: 0 })
+    }
+  }
+
   const onMouseDown = (e: React.MouseEvent) => {
+    if (mode !== 'telescope') return
     clearHover()
     drag.current = { sx: e.clientX, sy: e.clientY, cx: camera.x, cy: camera.y }
     setIsDragging(true)
   }
 
   const onMouseMove = (e: React.MouseEvent) => {
+    if (mode !== 'telescope') return
     if (drag.current) {
       setCamera({
         x: drag.current.cx - (e.clientX - drag.current.sx) / zoom,
@@ -235,6 +276,7 @@ export default function App() {
   }
 
   const onMouseUp = () => {
+    if (mode !== 'telescope') return
     drag.current = null
     setIsDragging(false)
   }
@@ -296,17 +338,19 @@ export default function App() {
 
   return (
     <>
+      <div className={`sky-bg${mode === 'telescope' ? ' telescope-mode' : ''}`} style={{ backgroundImage: `url(${skyBg})` }} />
       <canvas
         ref={canvasRef}
         width={size.w}
         height={size.h}
-        style={{ display: "block", cursor: isDragging ? "grabbing" : "grab" }}
+        style={{ display: "block", cursor: mode === 'telescope' ? (isDragging ? 'grabbing' : 'grab') : 'default' }}
+        onContextMenu={onContextMenu}
         onMouseDown={onMouseDown}
         onMouseMove={onMouseMove}
         onMouseUp={onMouseUp}
         onMouseLeave={() => { clearHover(); onMouseUp() }}
       />
-      {hoveredStar && (
+      {hoveredStar && mode === 'telescope' && (
         <div style={{
           position: "fixed",
           left: panelLeft,
