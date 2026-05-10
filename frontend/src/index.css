@@ -25,9 +25,10 @@ body {
   background-position: left bottom;
   background-repeat: no-repeat;
   z-index: -1;
+  filter: brightness(0.6);
   transition: filter 0.9s ease;
 }
 
 .sky-bg.telescope-mode {
-  filter: blur(8px) brightness(0.28);
+  filter: blur(8px) brightness(0.22);
 }

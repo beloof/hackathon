@@ -4,6 +4,7 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
   server: {
+    allowedHosts: ["scratch-appraiser-dramatize.ngrok-free.dev"],
     proxy: {
       "/api": "http://localhost:8000",
     },

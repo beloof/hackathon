@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from "react"
-import skyBg from '../assets/image with silhouette.png'
+import skyBg from '../assets/background.png'
 
 interface Star {
   id: string
@@ -45,10 +45,15 @@ export default function App() {
   const zoomRef = useRef(DEFAULT_ZOOM)
   const cameraRef = useRef({ x: 0, y: 0 })
   const modeRef = useRef<'overview' | 'telescope'>('overview')
+  const starsRef = useRef<Star[]>([])
+  const hoveredStarRef = useRef<Star | null>(null)
+  const rafRef = useRef(0)
 
   zoomRef.current = zoom
   cameraRef.current = camera
   modeRef.current = mode
+  starsRef.current = stars
+  hoveredStarRef.current = hoveredStar
 
   // auto-play audio when an audio memory is shown, stop when it closes
   useEffect(() => {
@@ -129,78 +134,108 @@ export default function App() {
     const ctx = canvas?.getContext("2d")
     if (!canvas || !ctx) return
 
-    ctx.clearRect(0, 0, canvas.width, canvas.height)
+    const draw = (t: number) => {
+      const stars = starsRef.current
+      const camera = cameraRef.current
+      const zoom = zoomRef.current
+      const mode = modeRef.current
+      const hoveredStar = hoveredStarRef.current
 
-    const starMap = new Map(stars.map(s => [s.id, s]))
-    const drawnEdges = new Set<string>()
+      ctx.clearRect(0, 0, canvas.width, canvas.height)
 
-    for (const star of stars) {
-      for (const connId of (star.connections ?? []).filter(Boolean)) {
-        const edgeKey = [star.id, connId].sort().join("|")
-        if (drawnEdges.has(edgeKey)) continue
-        const other = starMap.get(connId)
-        if (!other) continue
-        drawnEdges.add(edgeKey)
+      const starMap = new Map(stars.map(s => [s.id, s]))
+      const drawnEdges = new Set<string>()
 
-        const sx1 = (star.x - camera.x) * zoom + canvas.width / 2
-        const sy1 = (star.y - camera.y) * zoom + canvas.height / 2
-        const sx2 = (other.x - camera.x) * zoom + canvas.width / 2
-        const sy2 = (other.y - camera.y) * zoom + canvas.height / 2
-
-        const strength = (star.intensity + other.intensity) / 2
-        ctx.beginPath()
-        ctx.moveTo(sx1, sy1)
-        ctx.lineTo(sx2, sy2)
-        ctx.strokeStyle = `rgba(160, 195, 255, ${strength * (mode === 'telescope' ? 0.6 : 0.15)})`
-        ctx.lineWidth = 1.2
-        ctx.stroke()
+      for (const star of stars) {
+        for (const connId of (star.connections ?? []).filter(Boolean)) {
+          const edgeKey = [star.id, connId].sort().join("|")
+          if (drawnEdges.has(edgeKey)) continue
+          const other = starMap.get(connId)
+          if (!other) continue
+          drawnEdges.add(edgeKey)
+          const sx1 = (star.x - camera.x) * zoom + canvas.width / 2
+          const sy1 = (star.y - camera.y) * zoom + canvas.height / 2
+          const sx2 = (other.x - camera.x) * zoom + canvas.width / 2
+          const sy2 = (other.y - camera.y) * zoom + canvas.height / 2
+          const strength = (star.intensity + other.intensity) / 2
+          ctx.beginPath()
+          ctx.moveTo(sx1, sy1)
+          ctx.lineTo(sx2, sy2)
+          ctx.strokeStyle = `rgba(160, 195, 255, ${strength * (mode === 'telescope' ? 0.6 : 0.15)})`
+          ctx.lineWidth = 1.2
+          ctx.stroke()
+        }
       }
+
+      for (const star of stars) {
+        const sx = (star.x - camera.x) * zoom + canvas.width / 2
+        const sy = (star.y - camera.y) * zoom + canvas.height / 2
+        const isHovered = hoveredStar?.id === star.id
+        const isHub = star.connections.length >= 3
+        const dimFactor = star.cluster_id === -1 ? 0.45 : 1.0
+        const phase = (star.id.charCodeAt(0) + star.id.charCodeAt(4)) * 0.05
+        const pulse = isHub ? 1 + 0.18 * Math.sin(t * 0.0018 + phase) : 1
+        const r = Math.max(1.5, star.intensity * (mode === 'telescope' ? 3 : 2)) * (isHovered ? 1.6 : 1) * pulse * (isHub ? 1.5 : 1)
+        const alpha = Math.min(1, (0.4 + star.intensity * 0.6) * dimFactor * (mode === 'telescope' ? 1.0 : 0.45) * (isHub ? 2.2 : 1))
+
+        const glowR = r * (isHovered ? 4 : isHub ? 4 : 5)
+        const glow = ctx.createRadialGradient(sx, sy, 0, sx, sy, glowR)
+        glow.addColorStop(0, `rgba(180, 210, 255, ${alpha * (isHovered ? 0.5 : isHub ? 0.4 : 0.25)})`)
+        glow.addColorStop(1, "rgba(0,0,0,0)")
+        ctx.beginPath()
+        ctx.arc(sx, sy, glowR, 0, Math.PI * 2)
+        ctx.fillStyle = glow
+        ctx.fill()
+
+        if (isHub) {
+          const rotation = t * 0.00025 + phase
+          const outerR = r * 1.5
+          const innerR = outerR * 0.32
+          ctx.beginPath()
+          for (let i = 0; i < 8; i++) {
+            const angle = (i * Math.PI / 4) + rotation
+            const rad = i % 2 === 0 ? outerR : innerR
+            const px = sx + rad * Math.cos(angle)
+            const py = sy + rad * Math.sin(angle)
+            i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)
+          }
+          ctx.closePath()
+          ctx.fillStyle = `rgba(220, 235, 255, ${alpha})`
+          ctx.fill()
+        } else {
+          ctx.beginPath()
+          ctx.arc(sx, sy, r, 0, Math.PI * 2)
+          ctx.fillStyle = `rgba(220, 235, 255, ${alpha})`
+          ctx.fill()
+        }
+      }
+
+      if (mode === 'telescope') {
+        const cx = canvas.width / 2
+        const cy = canvas.height / 2
+        const r = Math.min(canvas.width, canvas.height) * 0.42
+        ctx.save()
+        ctx.fillStyle = 'rgba(2, 4, 12, 0.97)'
+        ctx.beginPath()
+        ctx.rect(0, 0, canvas.width, canvas.height)
+        ctx.arc(cx, cy, r, 0, Math.PI * 2, true)
+        ctx.fill()
+        const fade = ctx.createRadialGradient(cx, cy, r * 0.72, cx, cy, r)
+        fade.addColorStop(0, 'rgba(0,0,0,0)')
+        fade.addColorStop(1, 'rgba(2,4,12,0.88)')
+        ctx.fillStyle = fade
+        ctx.beginPath()
+        ctx.arc(cx, cy, r, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.restore()
+      }
+
+      rafRef.current = requestAnimationFrame(draw)
     }
 
-    for (const star of stars) {
-      const sx = (star.x - camera.x) * zoom + canvas.width / 2
-      const sy = (star.y - camera.y) * zoom + canvas.height / 2
-
-      const isHovered = hoveredStar?.id === star.id
-      const dimFactor = star.cluster_id === -1 ? 0.45 : 1.0
-      const r = Math.max(1.5, star.intensity * (mode === 'telescope' ? 3 : 2)) * (isHovered ? 1.6 : 1)
-      const alpha = (0.4 + star.intensity * 0.6) * dimFactor * (mode === 'telescope' ? 1.0 : 0.45)
-
-      const glowR = r * (isHovered ? 7 : 5)
-      const glow = ctx.createRadialGradient(sx, sy, 0, sx, sy, glowR)
-      glow.addColorStop(0, `rgba(180, 210, 255, ${alpha * (isHovered ? 0.5 : 0.25)})`)
-      glow.addColorStop(1, "rgba(0, 0, 0, 0)")
-      ctx.beginPath()
-      ctx.arc(sx, sy, glowR, 0, Math.PI * 2)
-      ctx.fillStyle = glow
-      ctx.fill()
-
-      ctx.beginPath()
-      ctx.arc(sx, sy, r, 0, Math.PI * 2)
-      ctx.fillStyle = `rgba(220, 235, 255, ${alpha})`
-      ctx.fill()
-    }
-
-    if (mode === 'telescope') {
-      const cx = canvas.width / 2
-      const cy = canvas.height / 2
-      const r = Math.min(canvas.width, canvas.height) * 0.42
-      ctx.save()
-      ctx.fillStyle = 'rgba(2, 4, 12, 0.97)'
-      ctx.beginPath()
-      ctx.rect(0, 0, canvas.width, canvas.height)
-      ctx.arc(cx, cy, r, 0, Math.PI * 2, true)
-      ctx.fill()
-      const fade = ctx.createRadialGradient(cx, cy, r * 0.72, cx, cy, r)
-      fade.addColorStop(0, 'rgba(0,0,0,0)')
-      fade.addColorStop(1, 'rgba(2,4,12,0.88)')
-      ctx.fillStyle = fade
-      ctx.beginPath()
-      ctx.arc(cx, cy, r, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.restore()
-    }
-  }, [stars, camera, zoom, size, hoveredStar, mode])
+    rafRef.current = requestAnimationFrame(draw)
+    return () => cancelAnimationFrame(rafRef.current)
+  }, [])
 
   const clearHover = () => {
     if (hoverTimer.current) clearTimeout(hoverTimer.current)
