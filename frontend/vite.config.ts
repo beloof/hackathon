@@ -7,6 +7,7 @@ export default defineConfig({
     allowedHosts: ["scratch-appraiser-dramatize.ngrok-free.dev"],
     proxy: {
       "/api": "http://localhost:8000",
+      "/files": "http://localhost:8000",
     },
   },
 });

@@ -17,11 +17,17 @@ SIM_THRESHOLD = 0.15      # minimum cosine similarity to draw a constellation ed
 MAX_CONNECTIONS = 3      # max edges per star
 
 
-def load_txt_files(folder_path):
+TEXT_EXTS = {".txt", ".md"}
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+AUDIO_EXTS = {".mp3", ".wav", ".ogg", ".m4a"}
+
+
+def load_memory_files(folder_path):
     files = []
     for root, _, names in os.walk(folder_path):
         for name in names:
-            if name.lower().endswith(".txt"):
+            ext = os.path.splitext(name)[1].lower()
+            if ext in TEXT_EXTS | IMAGE_EXTS | AUDIO_EXTS:
                 files.append(os.path.join(root, name))
     return files
 
@@ -71,20 +77,36 @@ def compute_intensity(connection_count):
 
 
 def seed_from_folder(folder_path):
-    files = load_txt_files(folder_path)
+    files = load_memory_files(folder_path)
     if not files:
-        print("No .txt files found.")
+        print("No memory files found.")
         return
 
-    # 1. embed
+    # 1. embed — text files via text encoder, images via vision encoder
     print(f"Embedding {len(files)} files...")
-    items = []  # (file_path, content, vector)
+    items = []  # (file_path, content_or_None, vector)
     for fp in files:
-        content = read_file(fp)
-        if not content:
-            continue
-        vector = embedding_service.embed_text(content[:2000])
-        items.append((fp, content, vector))
+        ext = os.path.splitext(fp)[1].lower()
+        if ext in IMAGE_EXTS:
+            try:
+                vector = embedding_service.embed_image(fp)
+            except Exception as e:
+                print(f"  Skipping {fp}: {e}")
+                continue
+            items.append((fp, None, vector))
+        elif ext in AUDIO_EXTS:
+            try:
+                vector = embedding_service.embed_audio(fp)
+            except Exception as e:
+                print(f"  Skipping {fp}: {e}")
+                continue
+            items.append((fp, None, vector))
+        else:
+            content = read_file(fp)
+            if not content:
+                continue
+            vector = embedding_service.embed_text(content[:2000])
+            items.append((fp, content, vector))
 
     n = len(items)
     vectors = [item[2] for item in items]
@@ -111,7 +133,7 @@ def seed_from_folder(folder_path):
         stat = os.stat(fp)
         payloads.append({
             "title": os.path.basename(fp),
-            "full_text": content,
+            "full_text": content or "",
             "file_path": fp,
             "timestamp": int(stat.st_ctime),
             "x_coord": float(coords[i][0]),

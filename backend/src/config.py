@@ -6,7 +6,6 @@ class Settings(BaseSettings):
     qdrant_grpc_port: int = 6334
     qdrant_collection_memories: str = "memories"
     qdrant_collection_clusters: str = "clusters"
-    embedding_model: str = "all-MiniLM-L6-v2"
     environment: str = "development"
     world_size: int = 100
 

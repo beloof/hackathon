@@ -332,9 +332,8 @@ export default function App() {
         )
       case "audio":
         return (
-          <div style={{ textAlign: "center", padding: "14px 0", color: "rgba(160,210,255,0.8)" }}>
-            <div style={{ fontSize: 30, marginBottom: 6 }}>♪</div>
-            <div style={{ fontSize: 10, letterSpacing: "0.14em", opacity: 0.55 }}>PLAYING</div>
+          <div className="audio-bars">
+            <span /><span /><span /><span /><span />
           </div>
         )
       case "video":

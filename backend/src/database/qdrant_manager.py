@@ -33,7 +33,7 @@ class QdrantManager:
             self.client.create_collection(
                 collection_name=settings.qdrant_collection_memories,
                 vectors_config=VectorParams(
-                    size=384,
+                    size=1024,
                     distance=Distance.COSINE,
                     on_disk=True
                 ),
@@ -58,7 +58,7 @@ class QdrantManager:
         if settings.qdrant_collection_clusters not in existing:
             self.client.create_collection(
                 collection_name=settings.qdrant_collection_clusters,
-                vectors_config=VectorParams(size=384, distance=Distance.COSINE)
+                vectors_config=VectorParams(size=1024, distance=Distance.COSINE)
             )
 
     def clear_collection(self):
