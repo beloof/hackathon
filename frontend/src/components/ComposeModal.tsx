@@ -40,6 +40,7 @@ export default function ComposeModal({ onSave, onClose }: Props) {
           borderRadius: 8,
           padding: "28px 32px",
           boxShadow: "0 0 60px rgba(40,100,255,0.08), 0 16px 48px rgba(0,0,0,0.8)",
+          animation: "fade-up 0.25s ease",
           display: "flex",
           flexDirection: "column",
         }}

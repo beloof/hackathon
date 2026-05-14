@@ -84,6 +84,7 @@ export default function App() {
   const hoveredStarRef = useRef<Star | null>(null)
   const rafRef = useRef(0)
   const meteorRef = useRef<MeteorAnim | null>(null)
+  const zoomAnimRef = useRef<{ from: number; to: number; startTime: number } | null>(null)
 
   zoomRef.current = zoom
   cameraRef.current = camera
@@ -171,6 +172,14 @@ export default function App() {
     if (!canvas || !ctx) return
 
     const draw = (t: number) => {
+      if (zoomAnimRef.current) {
+        const { from, to, startTime } = zoomAnimRef.current
+        const progress = Math.min((t - startTime) / 420, 1)
+        const ease = 1 - Math.pow(1 - progress, 3)
+        zoomRef.current = from + (to - from) * ease
+        if (progress >= 1) { zoomAnimRef.current = null; setZoom(to) }
+      }
+
       const stars = starsRef.current
       const camera = cameraRef.current
       const zoom = zoomRef.current
@@ -341,11 +350,13 @@ export default function App() {
     e.preventDefault()
     if (mode === 'overview') {
       setMode('telescope')
-      setZoom(TELESCOPE_ENTER_ZOOM)
+      setShowDiary(false)
+      setShowUpload(false)
+      zoomAnimRef.current = { from: zoomRef.current, to: TELESCOPE_ENTER_ZOOM, startTime: performance.now() }
     } else {
       setMode('overview')
-      setZoom(DEFAULT_ZOOM)
       setCamera({ x: 0, y: 0 })
+      zoomAnimRef.current = { from: zoomRef.current, to: DEFAULT_ZOOM, startTime: performance.now() }
     }
   }
 
@@ -480,8 +491,8 @@ export default function App() {
       <div className={`sky-bg${mode === 'telescope' ? ' telescope-mode' : ''}`} style={{ backgroundImage: `url(${skyBg})` }} />
 
       {/* Edge trigger zones */}
-      <div style={{ position: "fixed", left: 0, top: 0, width: 50, height: "100%", zIndex: 100 }} onMouseEnter={() => setShowUpload(true)} onDragEnter={() => setShowUpload(true)} />
-      <div style={{ position: "fixed", right: 0, top: 0, width: 50, height: "100%", zIndex: 100 }} onMouseEnter={() => setShowDiary(true)} />
+      <div style={{ position: "fixed", left: 0, top: 0, width: 50, height: "100%", zIndex: 100 }} onMouseEnter={() => { if (mode === 'overview') setShowUpload(true) }} onDragEnter={() => { if (mode === 'overview') setShowUpload(true) }} />
+      <div style={{ position: "fixed", right: 0, top: 0, width: 50, height: "100%", zIndex: 100 }} onMouseEnter={() => { if (mode === 'overview') setShowDiary(true) }} />
 
       <canvas
         ref={canvasRef}
@@ -494,8 +505,8 @@ export default function App() {
         onMouseUp={onMouseUp}
         onMouseLeave={() => { clearHover(); onMouseUp() }}
       />
-      {showUpload && <MemoryUploadPanel onClose={() => setShowUpload(false)} onUploaded={handleUploaded} />}
-      {showDiary  && <DiaryPanel onClose={() => setShowDiary(false)} onOpenEntry={setSelectedEntry} onCompose={() => setComposing(true)} entries={diaryEntries} />}
+      {mode === 'overview' && showUpload && <MemoryUploadPanel onClose={() => setShowUpload(false)} onUploaded={handleUploaded} />}
+      {mode === 'overview' && showDiary  && <DiaryPanel onClose={() => setShowDiary(false)} onOpenEntry={setSelectedEntry} onCompose={() => setComposing(true)} entries={diaryEntries} />}
       {composing && <ComposeModal onSave={handleSaveEntry} onClose={() => setComposing(false)} />}
       {selectedEntry && <EntryModal entry={selectedEntry} onClose={() => setSelectedEntry(null)} />}
 

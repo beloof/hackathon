@@ -54,6 +54,7 @@ export default function MemoryUploadPanel({ onClose, onUploaded }: Props) {
         borderRadius: 12,
         boxShadow: "0 0 60px rgba(20,60,180,0.12), 0 16px 48px rgba(0,0,0,0.6)",
         backdropFilter: "blur(12px)",
+        animation: "slide-in-left 0.25s ease",
         zIndex: 150, display: "flex", flexDirection: "column",
         padding: "20px 18px",
       }}
