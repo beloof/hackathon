@@ -1,5 +1,18 @@
 import { useEffect, useRef, useState, useCallback } from "react"
 import skyBg from '../assets/background.png'
+import DiaryPanel from "./components/DiaryPanel"
+import MemoryUploadPanel from "./components/MemoryUploadPanel"
+import EntryModal from "./components/EntryModal"
+import ComposeModal from "./components/ComposeModal"
+import { DiaryEntry } from "./types"
+
+const STORAGE_KEY = "mc_diary_entries"
+function loadEntries(): DiaryEntry[] {
+  try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]") } catch { return [] }
+}
+function saveEntries(entries: DiaryEntry[]) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(entries))
+}
 
 interface Star {
   id: string
@@ -16,6 +29,16 @@ interface Star {
 interface MemoryDetail {
   full_text?: string
   file_url?: string | null
+}
+
+interface MeteorAnim {
+  fromX: number
+  fromY: number
+  worldX: number
+  worldY: number
+  startTime: number
+  phase: 'flying' | 'flashing'
+  flashStart: number
 }
 
 const DEFAULT_ZOOM = 10
@@ -38,6 +61,18 @@ export default function App() {
   const [hoveredStar, setHoveredStar] = useState<Star | null>(null)
   const [hoverDetail, setHoverDetail] = useState<MemoryDetail | null>(null)
   const [hoverPos, setHoverPos] = useState({ x: 0, y: 0 })
+  const [showDiary, setShowDiary] = useState(false)
+  const [showUpload, setShowUpload] = useState(false)
+  const [selectedEntry, setSelectedEntry] = useState<DiaryEntry | null>(null)
+  const [composing, setComposing] = useState(false)
+  const [diaryEntries, setDiaryEntries] = useState<DiaryEntry[]>(loadEntries)
+
+  const handleSaveEntry = (entry: DiaryEntry) => {
+    const updated = [entry, ...diaryEntries]
+    setDiaryEntries(updated)
+    saveEntries(updated)
+    setComposing(false)
+  }
   const drag = useRef<{ sx: number; sy: number; cx: number; cy: number } | null>(null)
   const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -48,6 +83,7 @@ export default function App() {
   const starsRef = useRef<Star[]>([])
   const hoveredStarRef = useRef<Star | null>(null)
   const rafRef = useRef(0)
+  const meteorRef = useRef<MeteorAnim | null>(null)
 
   zoomRef.current = zoom
   cameraRef.current = camera
@@ -230,6 +266,64 @@ export default function App() {
         ctx.restore()
       }
 
+      // meteor animation
+      const meteor = meteorRef.current
+      if (meteor) {
+        const targetSX = (meteor.worldX - camera.x) * zoom + canvas.width / 2
+        const targetSY = (meteor.worldY - camera.y) * zoom + canvas.height / 2
+
+        if (meteor.phase === 'flying') {
+          const progress = Math.min((t - meteor.startTime) / 1400, 1)
+          const ease = progress * progress
+          const cx = meteor.fromX + (targetSX - meteor.fromX) * ease
+          const cy = meteor.fromY + (targetSY - meteor.fromY) * ease
+          const dx = targetSX - meteor.fromX
+          const dy = targetSY - meteor.fromY
+          const len = Math.hypot(dx, dy) || 1
+          const trailLen = 50
+          const grad = ctx.createLinearGradient(cx - (dx / len) * trailLen, cy - (dy / len) * trailLen, cx, cy)
+          grad.addColorStop(0, 'rgba(180,220,255,0)')
+          grad.addColorStop(1, 'rgba(220,240,255,0.9)')
+          ctx.beginPath()
+          ctx.moveTo(cx - (dx / len) * trailLen, cy - (dy / len) * trailLen)
+          ctx.lineTo(cx, cy)
+          ctx.strokeStyle = grad
+          ctx.lineWidth = 1.5
+          ctx.stroke()
+          ctx.beginPath()
+          ctx.arc(cx, cy, 2.5, 0, Math.PI * 2)
+          ctx.fillStyle = 'rgba(235,248,255,0.95)'
+          ctx.fill()
+          if (progress >= 1) { meteor.phase = 'flashing'; meteor.flashStart = t }
+        } else {
+          const ft = Math.min((t - meteor.flashStart) / 1000, 1)
+          const scale = ft < 0.25 ? ft / 0.25 : 1 - (ft - 0.25) / 0.75
+          const alpha = Math.min(1, ft < 0.15 ? ft / 0.15 : 1 - (ft - 0.15) / 0.85)
+          const outerR = 20 * scale
+          const innerR = outerR * 0.32
+          const rotation = t * 0.003
+          const glow = ctx.createRadialGradient(targetSX, targetSY, 0, targetSX, targetSY, outerR * 4)
+          glow.addColorStop(0, `rgba(180,215,255,${alpha * 0.45})`)
+          glow.addColorStop(1, 'rgba(0,0,0,0)')
+          ctx.beginPath()
+          ctx.arc(targetSX, targetSY, outerR * 4, 0, Math.PI * 2)
+          ctx.fillStyle = glow
+          ctx.fill()
+          ctx.beginPath()
+          for (let i = 0; i < 8; i++) {
+            const angle = (i * Math.PI / 4) + rotation
+            const rad = i % 2 === 0 ? outerR : innerR
+            i === 0
+              ? ctx.moveTo(targetSX + rad * Math.cos(angle), targetSY + rad * Math.sin(angle))
+              : ctx.lineTo(targetSX + rad * Math.cos(angle), targetSY + rad * Math.sin(angle))
+          }
+          ctx.closePath()
+          ctx.fillStyle = `rgba(225,240,255,${alpha})`
+          ctx.fill()
+          if (ft >= 1) meteorRef.current = null
+        }
+      }
+
       rafRef.current = requestAnimationFrame(draw)
     }
 
@@ -367,12 +461,28 @@ export default function App() {
     }
   }
 
+  const refreshStars = useCallback(() => fetchStars(cameraRef.current), [fetchStars])
+
+  const handleUploaded = useCallback((worldX: number, worldY: number) => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const fromX = canvas.width * (0.5 + Math.random() * 0.6)
+    const fromY = -60 - Math.random() * 80
+    meteorRef.current = { fromX, fromY, worldX, worldY, startTime: performance.now(), phase: 'flying', flashStart: 0 }
+    refreshStars()
+  }, [refreshStars])
+
   const panelLeft = Math.min(hoverPos.x + 20, size.w - PANEL_W - 12)
   const panelTop = Math.max(12, Math.min(hoverPos.y - 60, size.h - 320))
 
   return (
     <>
       <div className={`sky-bg${mode === 'telescope' ? ' telescope-mode' : ''}`} style={{ backgroundImage: `url(${skyBg})` }} />
+
+      {/* Edge trigger zones */}
+      <div style={{ position: "fixed", left: 0, top: 0, width: 50, height: "100%", zIndex: 100 }} onMouseEnter={() => setShowUpload(true)} onDragEnter={() => setShowUpload(true)} />
+      <div style={{ position: "fixed", right: 0, top: 0, width: 50, height: "100%", zIndex: 100 }} onMouseEnter={() => setShowDiary(true)} />
+
       <canvas
         ref={canvasRef}
         width={size.w}
@@ -384,6 +494,11 @@ export default function App() {
         onMouseUp={onMouseUp}
         onMouseLeave={() => { clearHover(); onMouseUp() }}
       />
+      {showUpload && <MemoryUploadPanel onClose={() => setShowUpload(false)} onUploaded={handleUploaded} />}
+      {showDiary  && <DiaryPanel onClose={() => setShowDiary(false)} onOpenEntry={setSelectedEntry} onCompose={() => setComposing(true)} entries={diaryEntries} />}
+      {composing && <ComposeModal onSave={handleSaveEntry} onClose={() => setComposing(false)} />}
+      {selectedEntry && <EntryModal entry={selectedEntry} onClose={() => setSelectedEntry(null)} />}
+
       {hoveredStar && mode === 'telescope' && (
         <div style={{
           position: "fixed",

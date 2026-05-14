@@ -41,8 +41,13 @@ def read_file(file_path):
         return None
 
 
-def project_to_2d(vectors, spread=50.0):
+SPREAD = 50.0
+MODEL_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "umap_model.pkl")
+
+
+def project_to_2d(vectors):
     import umap
+    import joblib
     from sklearn.decomposition import PCA
 
     n = len(vectors)
@@ -50,6 +55,9 @@ def project_to_2d(vectors, spread=50.0):
 
     if n < 4:
         coords = PCA(n_components=2).fit_transform(arr)
+        lo = [float(np.percentile(coords[:, i], 1)) for i in range(2)]
+        hi = [float(np.percentile(coords[:, i], 99)) for i in range(2)]
+        reducer = None
     else:
         reducer = umap.UMAP(
             n_components=2,
@@ -60,12 +68,15 @@ def project_to_2d(vectors, spread=50.0):
             random_state=42,
         )
         coords = reducer.fit_transform(arr)
+        lo = [float(np.percentile(coords[:, i], 1)) for i in range(2)]
+        hi = [float(np.percentile(coords[:, i], 99)) for i in range(2)]
 
-    # percentile rescaling so outliers don't compress the map
     for i in range(2):
-        lo, hi = np.percentile(coords[:, i], [1, 99])
-        if hi != lo:
-            coords[:, i] = (coords[:, i] - lo) / (hi - lo) * 2 * spread - spread
+        if hi[i] != lo[i]:
+            coords[:, i] = (coords[:, i] - lo[i]) / (hi[i] - lo[i]) * 2 * SPREAD - SPREAD
+
+    joblib.dump({"reducer": reducer, "lo": lo, "hi": hi, "spread": SPREAD}, MODEL_PATH)
+    print(f"  UMAP model saved to {MODEL_PATH}")
 
     return coords
 
@@ -113,7 +124,7 @@ def seed_from_folder(folder_path):
 
     # 2. UMAP → 2D
     print("Projecting to 2D with UMAP...")
-    coords = project_to_2d(vectors)
+    coords = project_to_2d(vectors)  # also saves umap_model.pkl
 
     # 3. DBSCAN → cluster labels (-1 = stray, 0/1/2/... = cluster)
     print("Clustering with DBSCAN...")
