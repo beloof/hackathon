@@ -74,3 +74,6 @@ body {
 .audio-bars span:nth-child(3) { animation-delay: 0.36s; }
 .audio-bars span:nth-child(4) { animation-delay: 0.54s; }
 .audio-bars span:nth-child(5) { animation-delay: 0.72s; }
+
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }

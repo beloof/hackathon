@@ -2,14 +2,16 @@ import { useState, useRef } from "react"
 
 interface Props {
   onClose: () => void
-  onUploaded: (x: number, y: number) => void
+  onUploaded: (x: number, y: number, shouldRefit: boolean) => void
+  onRebuild: () => void
 }
 
 const ACCEPTED = ".txt,.md,.jpg,.jpeg,.png,.webp,.mp3,.wav,.ogg,.m4a"
 
-export default function MemoryUploadPanel({ onClose, onUploaded }: Props) {
+export default function MemoryUploadPanel({ onClose, onUploaded, onRebuild }: Props) {
   const [dragging, setDragging] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const [rebuilding, setRebuilding] = useState(false)
   const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -26,7 +28,7 @@ export default function MemoryUploadPanel({ onClose, onUploaded }: Props) {
       } else {
         const data = await res.json()
         setMessage({ text: "Added to the sky.", ok: true })
-        onUploaded(data.x, data.y)
+        onUploaded(data.x, data.y, data.should_refit ?? false)
       }
     } catch {
       setMessage({ text: "Upload failed.", ok: false })
@@ -117,6 +119,24 @@ export default function MemoryUploadPanel({ onClose, onUploaded }: Props) {
         style={{ display: "none" }}
         onChange={e => { const f = e.target.files?.[0]; if (f) upload(f) }}
       />
+
+      <button
+        onClick={() => { if (!rebuilding) { setRebuilding(true); onRebuild() } }}
+        style={{
+          marginTop: 14,
+          background: "transparent",
+          border: "1px solid rgba(100,160,255,0.15)",
+          borderRadius: 4, cursor: "pointer",
+          color: "rgba(120,160,220,0.5)",
+          fontSize: 8, letterSpacing: "0.16em", textTransform: "uppercase",
+          padding: "6px 0", textAlign: "center", width: "100%",
+          transition: "color 0.2s, border-color 0.2s",
+        }}
+        onMouseEnter={e => { e.currentTarget.style.color = "rgba(160,200,255,0.9)"; e.currentTarget.style.borderColor = "rgba(100,160,255,0.4)" }}
+        onMouseLeave={e => { e.currentTarget.style.color = "rgba(120,160,220,0.5)"; e.currentTarget.style.borderColor = "rgba(100,160,255,0.15)" }}
+      >
+        {rebuilding ? "rebuilding…" : "rebuild constellation"}
+      </button>
     </div>
   )
 }

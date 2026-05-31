@@ -5,10 +5,11 @@ interface Props {
   onClose: () => void
   onOpenEntry: (entry: DiaryEntry) => void
   onCompose: () => void
+  onDelete: (id: string) => void
   entries: DiaryEntry[]
 }
 
-export default function DiaryPanel({ onClose, onOpenEntry, onCompose, entries }: Props) {
+export default function DiaryPanel({ onClose, onOpenEntry, onCompose, onDelete, entries }: Props) {
   return (
     <div
       onMouseLeave={onClose}
@@ -49,16 +50,28 @@ export default function DiaryPanel({ onClose, onOpenEntry, onCompose, entries }:
           <div
             key={entry.id}
             onClick={() => onOpenEntry(entry)}
-            style={{ padding: "10px 12px", borderRadius: 4, cursor: "pointer" }}
+            style={{ padding: "10px 12px", borderRadius: 4, cursor: "pointer", display: "flex", alignItems: "center", gap: 8 }}
             onMouseEnter={e => (e.currentTarget.style.background = "rgba(100,160,255,0.07)")}
             onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
           >
-            <div style={{ fontSize: 12, color: "#c8d0e8", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              {entry.text.split("\n")[0].slice(0, 60)}
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 12, color: "#c8d0e8", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {(entry.paragraphs[0]?.text ?? "").split("\n")[0].slice(0, 60)}
+              </div>
+              <div style={{ fontSize: 9, color: "rgba(120,150,200,0.4)", marginTop: 3, letterSpacing: "0.08em" }}>
+                {new Date(entry.timestamp).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+              </div>
             </div>
-            <div style={{ fontSize: 9, color: "rgba(120,150,200,0.4)", marginTop: 3, letterSpacing: "0.08em" }}>
-              {new Date(entry.timestamp).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
-            </div>
+            <button
+              onClick={e => { e.stopPropagation(); onDelete(entry.id) }}
+              style={{
+                background: "none", border: "none", cursor: "pointer", padding: "2px 4px",
+                color: "rgba(200,120,100,0.3)", fontSize: 14, lineHeight: 1, flexShrink: 0,
+                transition: "color 0.2s",
+              }}
+              onMouseEnter={e => (e.currentTarget.style.color = "rgba(220,80,60,0.85)")}
+              onMouseLeave={e => (e.currentTarget.style.color = "rgba(200,120,100,0.3)")}
+            >×</button>
           </div>
         ))}
       </div>

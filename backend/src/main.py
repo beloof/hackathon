@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 import logging
 
-from src.api.routes import memories, viewport, diary
+from src.api.routes import memories, viewport, diary, admin
 from src.config import settings
 
 logging.basicConfig(level=logging.INFO)
@@ -31,6 +31,7 @@ app.mount("/files", StaticFiles(directory=_memories_dir), name="files")
 app.include_router(memories.router, prefix="/api/memories", tags=["memories"])
 app.include_router(viewport.router, prefix="/api/viewport", tags=["viewport"])
 app.include_router(diary.router, prefix="/api/diary", tags=["diary"])
+app.include_router(admin.router, prefix="/api/admin", tags=["admin"])
 
 @app.get("/")
 async def root():

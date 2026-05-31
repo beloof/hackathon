@@ -177,6 +177,59 @@ class QdrantManager:
         )
         return [{"id": str(r.id), "score": r.score, **r.payload} for r in results]
 
+    def count_memories(self) -> int:
+        return self.client.count(collection_name=settings.qdrant_collection_memories).count
+
+    def scroll_all_with_vectors(self) -> List[Dict]:
+        all_ids: List[str] = []
+        all_payloads: Dict[str, Any] = {}
+
+        scroll_kwargs: Dict[str, Any] = dict(
+            collection_name=settings.qdrant_collection_memories,
+            limit=100,
+            with_payload=True,
+            with_vectors=False,
+        )
+        while True:
+            raw = self.client.scroll(**scroll_kwargs)
+            batch, next_offset = raw[0], raw[1]
+            for p in batch:
+                pid = str(p.id)
+                all_ids.append(pid)
+                all_payloads[pid] = dict(p.payload)
+            if not next_offset:
+                break
+            scroll_kwargs["offset"] = next_offset
+
+        print(f"[refit] scrolled {len(all_ids)} IDs")
+        if not all_ids:
+            return []
+
+        # gRPC returns empty vectors; use a plain HTTP client for bulk vector fetch
+        from qdrant_client import QdrantClient as _QC
+        http_client = _QC(host=settings.qdrant_host, port=settings.qdrant_port, prefer_grpc=False)
+
+        points: List[Dict] = []
+        for i in range(0, len(all_ids), 100):
+            batch_ids = all_ids[i:i + 100]
+            records = http_client.retrieve(
+                collection_name=settings.qdrant_collection_memories,
+                ids=batch_ids,
+                with_payload=False,
+                with_vectors=True,
+            )
+            for r in records:
+                pid = str(r.id)
+                vec = r.vector
+                if isinstance(vec, dict):
+                    vec = list(vec.values())[0] if vec else None
+                if vec is None or len(vec) == 0:
+                    continue
+                points.append({"id": pid, "vector": list(vec), **all_payloads.get(pid, {})})
+
+        print(f"[refit] vectors fetched: {len(points)}")
+        return points
+
     def get_memory_by_id(self, memory_id: str) -> Optional[Dict]:
         points = self.client.retrieve(
             collection_name=settings.qdrant_collection_memories,

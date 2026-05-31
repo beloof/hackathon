@@ -50,6 +50,11 @@ _MEMORY_TYPE = {
     ".mp3": "audio", ".wav": "audio", ".ogg": "audio", ".m4a": "audio",
 }
 
+_uploads_since_refit = 0
+_last_refit_time = 0.0
+_REFIT_COOLDOWN = 60.0
+_REFIT_THRESHOLD = 0.10
+
 
 @router.post("/upload")
 async def upload_memory(file: UploadFile = File(...)):
@@ -71,16 +76,15 @@ async def upload_memory(file: UploadFile = File(...)):
     else:
         vector = embedding_service.embed_audio(save_path)
 
-    x, y = _project(vector)
-    if x is None:
-        # fallback: place near nearest semantic neighbor
-        similar = qdrant_manager.search_similar_memories(vector, limit=1, score_threshold=-1.0)
-        if similar:
-            neighbor = qdrant_manager.get_memory_by_id(similar[0]["id"])
-            x = float(neighbor["x_coord"]) + random.uniform(-3, 3)
-            y = float(neighbor["y_coord"]) + random.uniform(-3, 3)
-        else:
-            x, y = random.uniform(-40, 40), random.uniform(-40, 40)
+    neighbors = qdrant_manager.search_similar_memories(vector, limit=3, score_threshold=0.0)
+    if neighbors:
+        total_sim = sum(n["score"] for n in neighbors)
+        x = sum(n["score"] * float(n.get("x_coord", 0)) for n in neighbors) / total_sim
+        y = sum(n["score"] * float(n.get("y_coord", 0)) for n in neighbors) / total_sim
+        x += random.uniform(-2, 2)
+        y += random.uniform(-2, 2)
+    else:
+        x, y = random.uniform(-40, 40), random.uniform(-40, 40)
 
     payload = {
         "title": file.filename,
@@ -96,7 +100,20 @@ async def upload_memory(file: UploadFile = File(...)):
         "emotion": "wonder",
     }
     new_id = qdrant_manager.insert_memory(vector=vector, payload=payload)
-    return {"id": new_id, "x": x, "y": y}
+
+    global _uploads_since_refit, _last_refit_time
+    _uploads_since_refit += 1
+    total = qdrant_manager.count_memories()
+    should_refit = (
+        total > 0
+        and _uploads_since_refit / total > _REFIT_THRESHOLD
+        and time.time() - _last_refit_time > _REFIT_COOLDOWN
+    )
+    if should_refit:
+        _uploads_since_refit = 0
+        _last_refit_time = time.time()
+
+    return {"id": new_id, "x": x, "y": y, "should_refit": should_refit}
 
 
 @router.get("/{memory_id}")

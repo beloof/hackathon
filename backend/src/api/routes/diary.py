@@ -4,9 +4,37 @@ from typing import List, Optional
 from src.services.embedding_service import embedding_service
 from src.database.qdrant_manager import qdrant_manager
 from src.utils.geometry import SpatialIndex
+import os
 import time
 
 router = APIRouter()
+
+_UMAP_MODEL_PATH = os.path.normpath(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "umap_model.pkl")
+)
+
+def _project(vector: list) -> tuple[float, float]:
+    if not os.path.exists(_UMAP_MODEL_PATH):
+        return None, None
+    try:
+        import joblib
+        m = joblib.load(_UMAP_MODEL_PATH)
+        reducer, lo, hi, spread = m["reducer"], m["lo"], m["hi"], m["spread"]
+        if reducer is None:
+            return None, None
+        raw = reducer.transform([vector])[0]
+        coords = []
+        for i in range(2):
+            if hi[i] != lo[i]:
+                c = (raw[i] - lo[i]) / (hi[i] - lo[i]) * 2 * spread - spread
+                c = max(-spread, min(spread, c))
+            else:
+                c = 0.0
+            coords.append(c)
+        return coords[0], coords[1]
+    except Exception as e:
+        print(f"[diary/search] UMAP transform failed: {e}")
+        return None, None
 
 class DiaryEntry(BaseModel):
     text: str
@@ -79,4 +107,42 @@ async def inject_similar_memories(entry: DiaryEntry):
         "new_memory_position": position,
         "injected_media": injected,
         "message": f"Found {len(injected)} related memories to inject"
+    }
+
+
+class SearchRequest(BaseModel):
+    text: str
+
+
+@router.post("/search")
+async def search_related_memories(req: SearchRequest):
+    if not req.text.strip():
+        raise HTTPException(status_code=400, detail="Text is required")
+
+    vector = embedding_service.embed_text(req.text)
+    x, y = _project(vector)
+
+    results = qdrant_manager.search_similar_memories(
+        vector=vector,
+        limit=5,
+        score_threshold=0.2,
+    )
+
+    matches = []
+    for mem in results:
+        file_path = mem.get("file_path", "")
+        filename = os.path.basename(file_path) if file_path else None
+        matches.append({
+            "id": mem["id"],
+            "memory_type": mem.get("memory_type", "text"),
+            "filename": filename,
+            "content": (mem.get("full_text") or "")[:120],
+            "similarity": mem["score"],
+            "x": mem.get("x_coord"),
+            "y": mem.get("y_coord"),
+        })
+
+    return {
+        "position": {"x": x, "y": y},
+        "matches": matches,
     }

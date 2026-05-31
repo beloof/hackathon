@@ -8,7 +8,13 @@ import { DiaryEntry } from "./types"
 
 const STORAGE_KEY = "mc_diary_entries"
 function loadEntries(): DiaryEntry[] {
-  try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]") } catch { return [] }
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]") as any[]
+    return raw.map(e => e.paragraphs
+      ? e
+      : { id: e.id, timestamp: e.timestamp, paragraphs: [{ text: e.text || "", memory: null }] }
+    )
+  } catch { return [] }
 }
 function saveEntries(entries: DiaryEntry[]) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(entries))
@@ -41,6 +47,23 @@ interface MeteorAnim {
   flashStart: number
 }
 
+interface SearchMatch {
+  id: string
+  memory_type: string
+  filename: string | null
+  content: string
+  similarity: number
+  x: number
+  y: number
+}
+
+interface WriterStar {
+  tx: number
+  ty: number
+  cx: number
+  cy: number
+}
+
 const DEFAULT_ZOOM = 10
 const MIN_TELESCOPE_ZOOM = 13
 const TELESCOPE_ENTER_ZOOM = 30
@@ -66,12 +89,20 @@ export default function App() {
   const [selectedEntry, setSelectedEntry] = useState<DiaryEntry | null>(null)
   const [composing, setComposing] = useState(false)
   const [diaryEntries, setDiaryEntries] = useState<DiaryEntry[]>(loadEntries)
+  const [searchMatches, setSearchMatches] = useState<SearchMatch[]>([])
 
   const handleSaveEntry = (entry: DiaryEntry) => {
     const updated = [entry, ...diaryEntries]
     setDiaryEntries(updated)
     saveEntries(updated)
     setComposing(false)
+  }
+
+  const handleDeleteEntry = (id: string) => {
+    const updated = diaryEntries.filter(e => e.id !== id)
+    setDiaryEntries(updated)
+    saveEntries(updated)
+    setSelectedEntry(null)
   }
   const drag = useRef<{ sx: number; sy: number; cx: number; cy: number } | null>(null)
   const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -85,6 +116,13 @@ export default function App() {
   const rafRef = useRef(0)
   const meteorRef = useRef<MeteorAnim | null>(null)
   const zoomAnimRef = useRef<{ from: number; to: number; startTime: number } | null>(null)
+  const writerStarRef = useRef<WriterStar | null>(null)
+  const searchMatchesRef = useRef<SearchMatch[]>([])
+  const prevStarPositionsRef = useRef<Map<string, { x: number; y: number }>>(new Map())
+  const refitAnimRef = useRef<{ startTime: number } | null>(null)
+  const pendingRefitRef = useRef(false)
+  const composingRef = useRef(composing)
+  composingRef.current = composing
 
   zoomRef.current = zoom
   cameraRef.current = camera
@@ -188,6 +226,23 @@ export default function App() {
 
       ctx.clearRect(0, 0, canvas.width, canvas.height)
 
+      // refit transition
+      let refitP = 1
+      if (refitAnimRef.current) {
+        const elapsed = t - refitAnimRef.current.startTime
+        const raw = Math.min(elapsed / 1500, 1)
+        refitP = 1 - Math.pow(1 - raw, 3)
+        if (raw >= 1) refitAnimRef.current = null
+      }
+      const prevPos = prevStarPositionsRef.current
+      const lerpStar = (s: Star) => {
+        if (refitP < 1) {
+          const p = prevPos.get(s.id)
+          if (p) return { x: p.x + (s.x - p.x) * refitP, y: p.y + (s.y - p.y) * refitP }
+        }
+        return { x: s.x, y: s.y }
+      }
+
       const starMap = new Map(stars.map(s => [s.id, s]))
       const drawnEdges = new Set<string>()
 
@@ -198,10 +253,12 @@ export default function App() {
           const other = starMap.get(connId)
           if (!other) continue
           drawnEdges.add(edgeKey)
-          const sx1 = (star.x - camera.x) * zoom + canvas.width / 2
-          const sy1 = (star.y - camera.y) * zoom + canvas.height / 2
-          const sx2 = (other.x - camera.x) * zoom + canvas.width / 2
-          const sy2 = (other.y - camera.y) * zoom + canvas.height / 2
+          const { x: ex1, y: ey1 } = lerpStar(star)
+          const { x: ex2, y: ey2 } = lerpStar(other)
+          const sx1 = (ex1 - camera.x) * zoom + canvas.width / 2
+          const sy1 = (ey1 - camera.y) * zoom + canvas.height / 2
+          const sx2 = (ex2 - camera.x) * zoom + canvas.width / 2
+          const sy2 = (ey2 - camera.y) * zoom + canvas.height / 2
           const strength = (star.intensity + other.intensity) / 2
           ctx.beginPath()
           ctx.moveTo(sx1, sy1)
@@ -213,8 +270,9 @@ export default function App() {
       }
 
       for (const star of stars) {
-        const sx = (star.x - camera.x) * zoom + canvas.width / 2
-        const sy = (star.y - camera.y) * zoom + canvas.height / 2
+        const { x: ex, y: ey } = lerpStar(star)
+        const sx = (ex - camera.x) * zoom + canvas.width / 2
+        const sy = (ey - camera.y) * zoom + canvas.height / 2
         const isHovered = hoveredStar?.id === star.id
         const isHub = star.connections.length >= 3
         const dimFactor = star.cluster_id === -1 ? 0.45 : 1.0
@@ -253,6 +311,41 @@ export default function App() {
           ctx.fillStyle = `rgba(220, 235, 255, ${alpha})`
           ctx.fill()
         }
+      }
+
+      // writer's star
+      const ws = writerStarRef.current
+      if (ws) {
+        ws.cx += (ws.tx - ws.cx) * 0.05
+        ws.cy += (ws.ty - ws.cy) * 0.05
+        const wsx = (ws.cx - camera.x) * zoom + canvas.width / 2
+        const wsy = (ws.cy - camera.y) * zoom + canvas.height / 2
+
+        for (const match of searchMatchesRef.current) {
+          if (match.x == null || match.y == null) continue
+          const mx = (match.x - camera.x) * zoom + canvas.width / 2
+          const my = (match.y - camera.y) * zoom + canvas.height / 2
+          ctx.beginPath()
+          ctx.moveTo(wsx, wsy)
+          ctx.lineTo(mx, my)
+          ctx.strokeStyle = `rgba(200, 220, 255, ${match.similarity * 0.18})`
+          ctx.lineWidth = 0.8
+          ctx.stroke()
+        }
+
+        const pulse = 1 + 0.2 * Math.sin(t * 0.002)
+        const wr = 3.5 * pulse
+        const wGlow = ctx.createRadialGradient(wsx, wsy, 0, wsx, wsy, wr * 7)
+        wGlow.addColorStop(0, "rgba(255, 235, 180, 0.6)")
+        wGlow.addColorStop(1, "rgba(0, 0, 0, 0)")
+        ctx.beginPath()
+        ctx.arc(wsx, wsy, wr * 7, 0, Math.PI * 2)
+        ctx.fillStyle = wGlow
+        ctx.fill()
+        ctx.beginPath()
+        ctx.arc(wsx, wsy, wr, 0, Math.PI * 2)
+        ctx.fillStyle = "rgba(255, 245, 210, 0.9)"
+        ctx.fill()
       }
 
       if (mode === 'telescope') {
@@ -472,16 +565,78 @@ export default function App() {
     }
   }
 
+  const triggerRefit = useCallback(async () => {
+    const posMap = new Map<string, { x: number; y: number }>()
+    for (const s of starsRef.current) posMap.set(s.id, { x: s.x, y: s.y })
+    prevStarPositionsRef.current = posMap
+    try {
+      await fetch("/api/admin/refit", { method: "POST" })
+      const poll = async () => {
+        try {
+          const res = await fetch("/api/admin/refit/status")
+          const { running } = await res.json()
+          if (running) {
+            setTimeout(poll, 2000)
+          } else {
+            await fetchStars(cameraRef.current)
+            refitAnimRef.current = { startTime: performance.now() }
+          }
+        } catch { /* silent */ }
+      }
+      setTimeout(poll, 2000)
+    } catch (e) {
+      console.error("[refit]", e)
+    }
+  }, [fetchStars])
+
+  const handleSearchResult = useCallback((result: { position: { x: number; y: number }; matches: SearchMatch[] } | null) => {
+    if (!result || !result.matches.length) {
+      writerStarRef.current = null
+      searchMatchesRef.current = []
+      setSearchMatches([])
+      return
+    }
+    const valid = result.matches.filter(m => m.x != null && m.y != null)
+    if (!valid.length) return
+    const totalSim = valid.reduce((s, m) => s + m.similarity, 0)
+    const x = valid.reduce((s, m) => s + m.similarity * m.x, 0) / totalSim
+    const y = valid.reduce((s, m) => s + m.similarity * m.y, 0) / totalSim
+    if (!writerStarRef.current) {
+      writerStarRef.current = { tx: x, ty: y, cx: x, cy: y }
+    } else {
+      writerStarRef.current.tx = x
+      writerStarRef.current.ty = y
+    }
+    searchMatchesRef.current = result.matches
+    setSearchMatches(result.matches)
+  }, [])
+
+  useEffect(() => {
+    if (!composing) {
+      writerStarRef.current = null
+      searchMatchesRef.current = []
+      setSearchMatches([])
+      if (pendingRefitRef.current) {
+        pendingRefitRef.current = false
+        triggerRefit()
+      }
+    }
+  }, [composing, triggerRefit])
+
   const refreshStars = useCallback(() => fetchStars(cameraRef.current), [fetchStars])
 
-  const handleUploaded = useCallback((worldX: number, worldY: number) => {
+  const handleUploaded = useCallback((worldX: number, worldY: number, shouldRefit: boolean) => {
     const canvas = canvasRef.current
     if (!canvas) return
     const fromX = canvas.width * (0.5 + Math.random() * 0.6)
     const fromY = -60 - Math.random() * 80
     meteorRef.current = { fromX, fromY, worldX, worldY, startTime: performance.now(), phase: 'flying', flashStart: 0 }
     refreshStars()
-  }, [refreshStars])
+    if (shouldRefit) {
+      if (!composingRef.current) triggerRefit()
+      else pendingRefitRef.current = true
+    }
+  }, [refreshStars, triggerRefit])
 
   const panelLeft = Math.min(hoverPos.x + 20, size.w - PANEL_W - 12)
   const panelTop = Math.max(12, Math.min(hoverPos.y - 60, size.h - 320))
@@ -505,9 +660,50 @@ export default function App() {
         onMouseUp={onMouseUp}
         onMouseLeave={() => { clearHover(); onMouseUp() }}
       />
-      {mode === 'overview' && showUpload && <MemoryUploadPanel onClose={() => setShowUpload(false)} onUploaded={handleUploaded} />}
-      {mode === 'overview' && showDiary  && <DiaryPanel onClose={() => setShowDiary(false)} onOpenEntry={setSelectedEntry} onCompose={() => setComposing(true)} entries={diaryEntries} />}
-      {composing && <ComposeModal onSave={handleSaveEntry} onClose={() => setComposing(false)} />}
+      {mode === 'overview' && showUpload && <MemoryUploadPanel onClose={() => setShowUpload(false)} onUploaded={handleUploaded} onRebuild={triggerRefit} />}
+      {mode === 'overview' && showDiary  && <DiaryPanel onClose={() => setShowDiary(false)} onOpenEntry={setSelectedEntry} onCompose={() => setComposing(true)} onDelete={handleDeleteEntry} entries={diaryEntries} />}
+      {composing && searchMatches.length > 0 && (
+        <div className="no-scrollbar" style={{
+          position: "fixed", left: "calc(50% + min(340px, 42.5vw) + 14px)", top: "50%", transform: "translateY(-50%)",
+          width: 200, maxHeight: "70vh", overflowY: "auto",
+          display: "flex", flexDirection: "column", gap: 10,
+          zIndex: 190, pointerEvents: "auto",
+        }}>
+          {searchMatches.slice(0, 5).map((match, i) => {
+            const opacity = [1, 0.6, 0.35, 0.18, 0.08][i]
+            return (
+              <div key={match.id} style={{
+                opacity, transition: "opacity 0.4s",
+                background: "rgba(4,10,24,0.45)",
+                backdropFilter: "blur(6px)",
+                border: "1px solid rgba(100,160,255,0.12)",
+                borderRadius: 6, overflow: "hidden",
+              }}>
+                {match.memory_type === "photo" && match.filename && (
+                  <img src={`/files/${match.filename}`} alt=""
+                    style={{ width: "100%", display: "block", maxHeight: 110, objectFit: "cover" }} />
+                )}
+                {match.memory_type === "audio" && (
+                  <div style={{ padding: "10px 14px" }}>
+                    <div className="audio-bars"><span/><span/><span/><span/><span/></div>
+                  </div>
+                )}
+                {match.memory_type !== "photo" && match.memory_type !== "audio" && (
+                  <p style={{
+                    margin: 0, padding: "10px 14px",
+                    fontFamily: "Georgia, serif", fontSize: 11,
+                    color: "rgba(210,220,240,0.85)", lineHeight: 1.65,
+                  }}>
+                    {match.content.length > 80 ? match.content.slice(0, 80) + "…" : match.content}
+                  </p>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {composing && <ComposeModal onSave={handleSaveEntry} onClose={() => setComposing(false)} onSearchResult={handleSearchResult} />}
       {selectedEntry && <EntryModal entry={selectedEntry} onClose={() => setSelectedEntry(null)} />}
 
       {hoveredStar && mode === 'telescope' && (
