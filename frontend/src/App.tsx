@@ -116,6 +116,8 @@ export default function App() {
   const rafRef = useRef(0)
   const meteorRef = useRef<MeteorAnim | null>(null)
   const zoomAnimRef = useRef<{ from: number; to: number; startTime: number } | null>(null)
+  const shootingStarRef = useRef<{ x: number; y: number; angle: number; startTime: number; duration: number } | null>(null)
+  const nextShootingStarRef = useRef<number>(0)
   const writerStarRef = useRef<WriterStar | null>(null)
   const searchMatchesRef = useRef<SearchMatch[]>([])
   const prevStarPositionsRef = useRef<Map<string, { x: number; y: number }>>(new Map())
@@ -148,6 +150,17 @@ export default function App() {
     const onResize = () => setSize({ w: window.innerWidth, h: window.innerHeight })
     window.addEventListener("resize", onResize)
     return () => window.removeEventListener("resize", onResize)
+  }, [])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "f" || e.key === "F") {
+        if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {})
+        else document.exitFullscreen().catch(() => {})
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
   }, [])
 
   useEffect(() => {
@@ -366,6 +379,47 @@ export default function App() {
         ctx.arc(cx, cy, r, 0, Math.PI * 2)
         ctx.fill()
         ctx.restore()
+      }
+
+      // shooting star
+      if (t >= nextShootingStarRef.current && !shootingStarRef.current) {
+        const edge = Math.random()
+        const w = canvas.width, h = canvas.height
+        let sx: number, sy: number
+        if (edge < 0.5) { sx = Math.random() * w; sy = 0 }
+        else { sx = 0; sy = Math.random() * h * 0.5 }
+        const angle = (Math.PI / 4) + (Math.random() - 0.5) * 0.4
+        shootingStarRef.current = { x: sx, y: sy, angle, startTime: t, duration: 650 + Math.random() * 300 }
+        nextShootingStarRef.current = t + 8000 + Math.random() * 17000
+      }
+      const ss = shootingStarRef.current
+      if (ss) {
+        const p = (t - ss.startTime) / ss.duration
+        if (p >= 1) {
+          shootingStarRef.current = null
+        } else {
+          const alpha = p < 0.2 ? p / 0.2 : p > 0.75 ? 1 - (p - 0.75) / 0.25 : 1
+          const speed = 900
+          const elapsed = (t - ss.startTime) / 1000
+          const hx = ss.x + Math.cos(ss.angle) * speed * elapsed
+          const hy = ss.y + Math.sin(ss.angle) * speed * elapsed
+          const trailLen = 80
+          const tx = hx - Math.cos(ss.angle) * trailLen
+          const ty = hy - Math.sin(ss.angle) * trailLen
+          const grad = ctx.createLinearGradient(tx, ty, hx, hy)
+          grad.addColorStop(0, "rgba(200,230,255,0)")
+          grad.addColorStop(1, `rgba(230,245,255,${alpha * 0.85})`)
+          ctx.beginPath()
+          ctx.moveTo(tx, ty)
+          ctx.lineTo(hx, hy)
+          ctx.strokeStyle = grad
+          ctx.lineWidth = 1.2
+          ctx.stroke()
+          ctx.beginPath()
+          ctx.arc(hx, hy, 1.5, 0, Math.PI * 2)
+          ctx.fillStyle = `rgba(240,250,255,${alpha})`
+          ctx.fill()
+        }
       }
 
       // meteor animation
