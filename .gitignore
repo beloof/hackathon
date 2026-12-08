@@ -31,3 +31,5 @@ Thumbs.db
 memories
 .checkpoints
 __pycache__
+# generated model artifacts (rebuilt by scripts/init_qdrant.py)
+*.pkl
